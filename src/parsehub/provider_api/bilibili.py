@@ -83,9 +83,17 @@ class BiliAPI:
         bvid = self.get_bvid(url)
         if not bvid:
             raise InvalidUrlError(url)
+        cookies: dict[str, str] = {}
+        try:
+            b3, b4 = await self.get_buvid()
+            cookies = {"buvid3": b3, "buvid4": b4}
+        except Exception:
+            pass
         response = await self._get_client().get(
             "https://api.bilibili.com/x/web-interface/view/detail",
             params={"bvid": bvid},
+            headers={**self.headers, "Referer": "https://www.bilibili.com/"},
+            cookies=cookies,
         )
         if response.status_code == 412:
             raise Exception("由于触发哔哩哔哩安全风控策略，该次访问请求被拒绝。")
