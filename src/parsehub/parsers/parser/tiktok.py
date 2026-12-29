@@ -16,22 +16,57 @@ from ...types import (
     VideoRef,
 )
 from ..base.base import BaseParser
+from ..base.ytdlp import YtParser, YtVideoParseResult
+
+
+class TikTokYtVideoParseResult(YtVideoParseResult):
+    @property
+    def cli_args(self) -> list[str]:
+        return [
+            *super().cli_args,
+            "-S",
+            "res,vcodec:h264,ext:mp4:m4a",
+            "--merge-output-format",
+            "mp4",
+        ]
+
+
+class TikTokYtParse(YtParser, register=False):
+    __platform__ = Platform.TIKTOK
+    __cookie_domain__ = "tiktok.com"
+
+    @property
+    def _video_parse_result_type(self) -> type[TikTokYtVideoParseResult]:
+        return TikTokYtVideoParseResult
 
 
 class TikTokParser(BaseParser):
     __platform__ = Platform.TIKTOK
     __supported_type__ = ["视频", "图文"]
     __match__ = r"^(http(s)?://)?.+tiktok.com/(?!share/user|qishui).+"
-    __redirect_keywords__ = ["vt.tiktok"]
+    __redirect_keywords__ = ["vt.tiktok", "vm.tiktok"]
 
     async def _do_parse(self, raw_url: str) -> Union["VideoParseResult", "ImageParseResult"]:
-        result = await self._fetch_api_result(raw_url)
-
-        match result.type:
-            case TikTokMediaType.VIDEO:
-                return self._build_video_result(result)
-            case TikTokMediaType.IMAGE:
+        if "/photo/" in raw_url:
+            result = await self._fetch_api_result(raw_url)
+            if result.type == TikTokMediaType.IMAGE:
                 return self._build_image_result(result)
+            return await self._yt_parse(raw_url)
+
+        try:
+            return await self._yt_parse(raw_url)
+        except Exception as yt_err:
+            # 图文/特殊短链回退到网页解析
+            try:
+                result = await self._fetch_api_result(raw_url)
+            except Exception:
+                raise yt_err from None
+            if result.type == TikTokMediaType.IMAGE:
+                return self._build_image_result(result)
+            return self._build_video_result(result)
+
+    async def _yt_parse(self, raw_url: str) -> YtVideoParseResult:
+        return await TikTokYtParse(proxy=self.proxy, cookie=self.cookie)._do_parse(raw_url)
 
     async def _fetch_api_result(self, url: str) -> "TikTokApiResult":
         crawler = TikTokWebCrawler(proxy=self.proxy, cookie=self.cookie.get_value())
