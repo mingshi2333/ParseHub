@@ -309,6 +309,7 @@ async def _run_ytdlp_download(
     connections: int,
     proxy: str | None = None,
     headers: dict | None = None,
+    cookie_text: str | None = None,
     callback: ProgressCallback | None = None,
     callback_args: tuple = (),
     callback_kwargs: dict | None = None,
@@ -318,8 +319,13 @@ async def _run_ytdlp_download(
     stderr_tail: deque[str] = deque(maxlen=TAIL_LINES)
     progress = MonotonicDownloadProgress(start=0, end=99) if callback else None
 
-    with _materialize_info_json(info_json) as info_path:
-        argv = [*_yt_dlp_base_cmd(), *cli_args]
+    with _materialize_info_json(info_json) as info_path, _materialize_cookie(cookie_text) as cookie_args:
+        argv = [*_yt_dlp_base_cmd(), *cli_args, *cookie_args]
+        if max_filesize := os.environ.get("PARSEHUB_MAX_FILESIZE", "").strip():
+            argv.extend(["--max-filesize", max_filesize])
+        if ffmpeg_threads := os.environ.get("PARSEHUB_FFMPEG_THREADS", "").strip():
+            if ffmpeg_threads.isdigit() and int(ffmpeg_threads) > 0:
+                argv.extend(["--postprocessor-args", f"ffmpeg:-threads {ffmpeg_threads}"])
         if callback:
             argv = [arg for arg in argv if arg not in {"--quiet", "--no-progress"}]
             argv.extend(["--newline", "--progress-template", PROGRESS_TEMPLATE])
@@ -370,9 +376,11 @@ async def _run_ytdlp_download(
 class YtParser(BaseParser, register=False):
     """yt-dlp解析器"""
 
+    __cookie_domain__: str | None = None
+
     async def _do_parse(self, raw_url: str) -> "YtVideoParseResult":
         video_info = await self._parse(raw_url)
-        return self._video_parse_result_type(
+        result = self._video_parse_result_type(
             dl=video_info,
             title=video_info.title,
             content=video_info.description,
@@ -384,6 +392,8 @@ class YtParser(BaseParser, register=False):
                 duration=video_info.duration,
             ),
         )
+        result._cookie_text = self.get_cookie_text()
+        return result
 
     @property
     def _video_parse_result_type(self) -> type["YtVideoParseResult"]:
@@ -391,7 +401,7 @@ class YtParser(BaseParser, register=False):
 
     async def _parse(self, url: str) -> "YtVideoInfo":
         try:
-            dl = await asyncio.wait_for(self._extract_info(url), timeout=30)
+            dl = await asyncio.wait_for(self._extract_info(url), timeout=45)
         except TimeoutError as e:
             raise ParseError("解析视频信息超时") from e
         except Exception as e:
@@ -410,12 +420,12 @@ class YtParser(BaseParser, register=False):
                 raise ContentUnavailableError("解析视频信息失败: playlist entries is empty")
             dl = entries[0]
             url = dl.get("webpage_url") or url
-        title = dl["title"]
-        duration = dl.get("duration", 0)
+        title = dl.get("title") or ""
+        duration = int(dl.get("duration") or 0)
         thumbnail = dl.get("thumbnail")
-        description = dl.get("description", "")
-        width = dl.get("width", 0)
-        height = dl.get("height", 0)
+        description = dl.get("description") or ""
+        width = int(dl.get("width") or 0)
+        height = int(dl.get("height") or 0)
         return YtVideoInfo(
             title=title,
             description=description,
@@ -436,7 +446,21 @@ class YtParser(BaseParser, register=False):
         )
 
     def get_cookie_text(self) -> str | None:
+        if self.__cookie_domain__ and (cookie := self.cookie.get_value()):
+            return self.to_netscape_cookie(cookie, self.__cookie_domain__)
         return None
+
+    @staticmethod
+    def to_netscape_cookie(cookie: dict | None, domain: str) -> str | None:
+        """将字典格式 cookie 转为 Netscape 格式字符串"""
+        if not cookie:
+            return None
+        if not domain.startswith("."):
+            domain = f".{domain}"
+        lines = ["# Netscape HTTP Cookie File"]
+        for name, value in cookie.items():
+            lines.append(f"{domain}\tTRUE\t/\tFALSE\t0\t{name}\t{value}")
+        return "\n".join(lines) + "\n"
 
     @property
     def cli_args(self) -> list[str]:
@@ -460,6 +484,7 @@ class YtVideoParseResult(VideoParseResult):
     ):
         """dl: yt-dlp解析结果"""
         self.dl = dl
+        self._cookie_text: str | None = None
         super().__init__(title=title, video=video, content=content)
 
     @property
@@ -537,12 +562,27 @@ class YtVideoParseResult(VideoParseResult):
                 connections=connections,
                 proxy=proxy,
                 headers=headers,
+                cookie_text=self._cookie_text,
                 callback=callback,
                 callback_args=callback_args,
                 callback_kwargs=callback_kwargs,
             )
         except Exception as e:
             raise DownloadError(str(e)) from e
+
+
+class YtMp4VideoParseResult(YtVideoParseResult):
+    """优先选择 Telegram 原生兼容的 H.264/MP4 流，避免低核容器触发软转码"""
+
+    @property
+    def cli_args(self) -> list[str]:
+        return [
+            *super().cli_args,
+            "-S",
+            "vcodec:h264,acodec:aac,ext:mp4:m4a",
+            "--merge-output-format",
+            "mp4",
+        ]
 
 
 @dataclass

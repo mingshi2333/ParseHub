@@ -29,6 +29,14 @@ class Platform(Enum):
     ZUIYOU = ("zuiyou", "最右")
     SNAPCHAT = ("snapchat", "Snapchat")
     ZHIHU = ("zhihu", "知乎")
+    VK = ("vk", "VK")
+    RUTUBE = ("rutube", "Rutube")
+    OK = ("ok", "OK.ru")
+    DZEN = ("dzen", "Dzen")
+    COUB = ("coub", "Coub")
+    PIKABU = ("pikabu", "Pikabu")
+    REDDIT = ("reddit", "Reddit")
+    TWITCH = ("twitch", "Twitch")
 
     def __init__(self, platform_id: str, platform_name: str) -> None:
         self.id = platform_id
