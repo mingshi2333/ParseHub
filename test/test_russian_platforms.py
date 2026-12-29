@@ -61,6 +61,22 @@ class TestRussianAndExtraPlatforms(unittest.IsolatedAsyncioTestCase):
         assert netscape is not None
         self.assertIn(".vk.com\tTRUE\t/\tFALSE\t0\tremixsid\tabc123", netscape)
 
+    def test_dzen_shorts_normalization(self) -> None:
+        dzen_cls = self.ph.get_parser("https://dzen.ru/shorts/679cb93aa82f8274f1e9631c")
+        assert dzen_cls is not None
+        self.assertEqual(
+            dzen_cls.normalize_url("https://dzen.ru/shorts/679cb93aa82f8274f1e9631c"),
+            "https://dzen.ru/video/watch/679cb93aa82f8274f1e9631c",
+        )
+        self.assertEqual(
+            dzen_cls.normalize_url("https://m.dzen.ru/shorts/679cb93aa82f8274f1e9631c?from=feed"),
+            "https://dzen.ru/video/watch/679cb93aa82f8274f1e9631c?from=feed",
+        )
+        self.assertEqual(
+            dzen_cls.normalize_url("https://dzen.ru/video/watch/679cb93aa82f8274f1e9631c"),
+            "https://dzen.ru/video/watch/679cb93aa82f8274f1e9631c",
+        )
+
     def test_get_platforms_includes_russian_platforms(self) -> None:
         ids = {p["id"] for p in self.ph.get_platforms()}
         for pid in ("vk", "rutube", "ok", "dzen", "coub", "pikabu", "reddit", "twitch"):
